@@ -5,7 +5,7 @@ import WebKit
 let siteURLString = "https://4kqhmdv8xdwku.doubao.link/app/app_17g16v66kct"
 let apiURLString = siteURLString + "/api/english/today"
 let launchAgentID = "com.youngmister.cet4menubar"
-let appVersion = "2.9.2"
+let appVersion = "2.9.3"
 
 // MARK: - 数据模型
 
@@ -1362,23 +1362,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
-        let word = currentWord
-
-        let header = NSMenuItem(title: "\(word.w)  \(word.us)", action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(header)
-
-        let meaning = NSMenuItem(title: word.m, action: nil, keyEquivalent: "")
-        meaning.isEnabled = false
-        menu.addItem(meaning)
-
-        if let en = word.e, !en.isEmpty {
-            let ex = NSMenuItem(title: en, action: nil, keyEquivalent: "")
-            ex.isEnabled = false
-            menu.addItem(ex)
-        }
-
-        menu.addItem(.separator())
 
         let speak = NSMenuItem(title: "播放发音", action: #selector(menuSpeak), keyEquivalent: "p")
         speak.target = self
