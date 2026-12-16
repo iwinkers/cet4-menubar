@@ -5,7 +5,7 @@ import WebKit
 let siteURLString = "https://4kqhmdv8xdwku.doubao.link/app/app_17g16v66kct"
 let apiURLString = siteURLString + "/api/english/today"
 let launchAgentID = "com.youngmister.cet4menubar"
-let appVersion = "2.9"
+let appVersion = "2.9.2"
 
 // MARK: - 数据模型
 
@@ -972,6 +972,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         buildPopover()
         card.applyGlassStrength(GlassSetting.value)
         setupAdaptiveIcon()
+        removeLegacyLaunchAgent()
         refresh(force: true)
 
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
@@ -1613,38 +1614,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .appendingPathComponent("Library/LaunchAgents/\(launchAgentID).plist")
     }
 
+    private var appBundleURL: URL { Bundle.main.bundleURL }
+
+    /// 旧的 LaunchAgent 指向 .app 里的裸二进制，系统「登录项」里会多出一条
+    /// 「CET4MenuBar」+ exec 图标，和 App 本身重复。启动时清掉。
+    private func removeLegacyLaunchAgent() {
+        guard FileManager.default.fileExists(atPath: agentPlist.path) else { return }
+        let bootout = Process()
+        bootout.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        bootout.arguments = ["bootout", "gui/\(getuid())/\(launchAgentID)"]
+        try? bootout.run()
+        let unload = Process()
+        unload.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        unload.arguments = ["unload", agentPlist.path]
+        try? unload.run()
+        try? FileManager.default.removeItem(at: agentPlist)
+    }
+
+    /// 用 System Events 读写系统「登录项」：登记的是 .app 本身，
+    /// 系统设置里显示的就是 App 名字和 App 图标，也不会再多出一条裸二进制条目。
+    @discardableResult
+    private func runLoginItemScript(_ source: String) -> (code: Int32, output: String) {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        task.arguments = ["-e", source]
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        task.standardError = Pipe()
+        do { try task.run() } catch { return (-1, "") }
+        task.waitUntilExit()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        return (task.terminationStatus, String(data: data, encoding: .utf8) ?? "")
+    }
+
+    private func loginItemPaths() -> [String] {
+        let text = runLoginItemScript("tell application \"System Events\" to get path of every login item").output
+        guard !text.isEmpty else { return [] }
+        return text.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
     private var isLoginEnabled: Bool {
-        FileManager.default.fileExists(atPath: agentPlist.path)
+        let target = appBundleURL.standardizedFileURL.path
+        return loginItemPaths().contains { $0 == target }
     }
 
     @objc private func toggleLogin() {
+        removeLegacyLaunchAgent()
+        let path = appBundleURL.path
         if isLoginEnabled {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-            p.arguments = ["unload", agentPlist.path]
-            try? p.run()
-            try? FileManager.default.removeItem(at: agentPlist)
+            runLoginItemScript("tell application \"System Events\" to delete (every login item whose path is \"\(path)\")")
         } else {
-            let exe = Bundle.main.executablePath ?? ""
-            let plist = """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-            <plist version="1.0">
-            <dict>
-                <key>Label</key><string>\(launchAgentID)</string>
-                <key>ProgramArguments</key><array><string>\(exe)</string></array>
-                <key>RunAtLoad</key><true/>
-                <key>ProcessType</key><string>Interactive</string>
-            </dict>
-            </plist>
-            """
-            let dir = agentPlist.deletingLastPathComponent()
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try? plist.write(to: agentPlist, atomically: true, encoding: .utf8)
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-            p.arguments = ["load", agentPlist.path]
-            try? p.run()
+            let result = runLoginItemScript("tell application \"System Events\" to make login item at end with properties {path:\"\(path)\", hidden:false}")
+            if result.code != 0 {
+                simpleAlert("开机自启设置失败",
+                            "系统没有接受这次登录项写入。可以到「系统设置 → 通用 → 登录项」手动添加。")
+            }
         }
     }
 }
@@ -1652,6 +1678,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 // MARK: - 调试入口
 
 let args = CommandLine.arguments
+if let i = args.firstIndex(of: "--login"), i + 1 < args.count {
+    let action = args[i + 1]
+    func osa(_ src: String) -> (code: Int32, output: String) {
+        let t = Process()
+        t.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        t.arguments = ["-e", src]
+        let pipe = Pipe()
+        t.standardOutput = pipe
+        t.standardError = Pipe()
+        do { try t.run() } catch { return (-1, "") }
+        t.waitUntilExit()
+        return (t.terminationStatus, String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "")
+    }
+    let target = Bundle.main.bundleURL.path
+    print("target:", target)
+    switch action {
+    case "on":
+        let r = osa("tell application \"System Events\" to make login item at end with properties {path:\"\(target)\", hidden:false}")
+        print("code=\(r.code) out=\(r.output.trimmingCharacters(in: .whitespacesAndNewlines))")
+    case "off":
+        let r = osa("tell application \"System Events\" to delete (every login item whose path is \"\(target)\")")
+        print("code=\(r.code) out=\(r.output.trimmingCharacters(in: .whitespacesAndNewlines))")
+    case "reset":
+        _ = osa("tell application \"System Events\" to delete (every login item whose path is \"\(target)\")")
+        let r = osa("tell application \"System Events\" to make login item at end with properties {path:\"\(target)\", hidden:false}")
+        print("code=\(r.code) out=\(r.output.trimmingCharacters(in: .whitespacesAndNewlines))")
+    default:
+        break
+    }
+    let paths = osa("tell application \"System Events\" to get path of every login item").1
+    print("matching now:", paths.contains(target) ? 1 : 0)
+    exit(0)
+}
 if let i = args.firstIndex(of: "--render-card"), i + 1 < args.count {
     let out = args[i + 1]
     setvbuf(stdout, nil, _IONBF, 0)
