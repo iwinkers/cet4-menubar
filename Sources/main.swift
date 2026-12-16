@@ -5,7 +5,7 @@ import WebKit
 let siteURLString = "https://4kqhmdv8xdwku.doubao.link/app/app_17g16v66kct"
 let apiURLString = siteURLString + "/api/english/today"
 let launchAgentID = "com.youngmister.cet4menubar"
-let appVersion = "2.9.3"
+let appVersion = "2.9.4"
 
 // MARK: - 数据模型
 

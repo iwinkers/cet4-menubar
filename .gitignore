@@ -2,3 +2,5 @@ build/
 *.dmg
 .DS_Store
 *.xcuserstate
+._*
+.DS_Store
