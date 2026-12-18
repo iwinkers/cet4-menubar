@@ -5,7 +5,7 @@ import WebKit
 let siteURLString = "https://4kqhmdv8xdwku.doubao.link/app/app_17g16v66kct"
 let apiURLString = siteURLString + "/api/english/today"
 let launchAgentID = "com.youngmister.cet4menubar"
-let appVersion = "2.9.4"
+let appVersion = "2.9.5"
 
 // MARK: - 数据模型
 
@@ -659,6 +659,17 @@ func versionNewer(_ remote: String, than local: String) -> Bool {
 
 let releasePageURLString = "https://4kqhmdv8xdwku.doubao.link/app/app_17kzhm7n2pm/"
 
+/// 自动更新开关：开启后启动、唤醒和每 6 小时各比对一次远端版本，
+/// 发现新版直接下载覆盖，不再弹窗询问。
+enum AutoUpdateSetting {
+    static let key = "autoUpdateEnabled"
+    static var isOn: Bool {
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+    static func toggle() { isOn = !isOn }
+}
+
 final class UpdateChecker {
     static let shared = UpdateChecker()
 
@@ -961,11 +972,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastSyncStatus = "未同步"
     private var silentRetryCount = 0
     private var retryTimer: Timer?
+    private var updateTimer: Timer?
     private var settingsWindow: NSWindow?
     private var glassSlider: NSSlider?
     private var glassValueLabel: NSTextField?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // 调试钩子：--auto-update status|on|off
+        if let idx = CommandLine.arguments.firstIndex(of: "--auto-update") {
+            let arg = CommandLine.arguments.count > idx + 1 ? CommandLine.arguments[idx + 1] : "status"
+            if arg == "on" { AutoUpdateSetting.isOn = true }
+            if arg == "off" { AutoUpdateSetting.isOn = false }
+            print("autoUpdate=\(AutoUpdateSetting.isOn ? "on" : "off")")
+            exit(0)
+        }
+
         loadWords()
         synced = SyncStore.load()
         buildStatusItem()
@@ -992,7 +1013,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.silentRetryCount = 0
             self.refresh(force: true)
             if !self.isSyncedToday { self.autoSyncIfNeeded() }
+            if AutoUpdateSetting.isOn { self.checkUpdate(manual: false) }
         }
+
+        // 自动更新开着时，每 6 小时比一次远端版本
+        let ut = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+            guard AutoUpdateSetting.isOn else { return }
+            self?.checkUpdate(manual: false)
+        }
+        RunLoop.main.add(ut, forMode: .common)
+        updateTimer = ut
 
         if CommandLine.arguments.contains("--sync-login") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.runSync(interactive: true) }
@@ -1006,6 +1036,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if CommandLine.arguments.contains("--menu-preview") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.menuPreviewNow() }
+        }
+
+        if CommandLine.arguments.contains("--dump-menu") {
+            for it in makeMenu().items {
+                if it.isSeparatorItem { print("———") }
+                else if it.view != nil { print("（滑杆控件）") }
+                else { print("\(it.state == .on ? "[✓] " : "[ ] ")\(it.title)") }
+            }
+            exit(0)
         }
 
         if CommandLine.arguments.contains("--glass-settings") {
@@ -1048,7 +1087,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch result {
             case .success(let rel):
                 if versionNewer(rel.version, than: self.comparedLocalVersion) {
-                    if CommandLine.arguments.contains("--install-update") {
+                    // 开了自动更新就静默装：不看「稍后」记录，也不再弹窗
+                    if CommandLine.arguments.contains("--install-update") || AutoUpdateSetting.isOn {
                         UpdateInstaller.shared.begin(rel)
                         return
                     }
@@ -1412,6 +1452,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         check.target = self
         menu.addItem(check)
 
+        let autoUpdate = NSMenuItem(title: "自动更新", action: #selector(toggleAutoUpdate), keyEquivalent: "")
+        autoUpdate.target = self
+        autoUpdate.state = AutoUpdateSetting.isOn ? .on : .off
+        menu.addItem(autoUpdate)
+
         let ver = NSMenuItem(title: "四级单词 v\(appVersion)", action: nil, keyEquivalent: "")
         ver.isEnabled = false
         menu.addItem(ver)
@@ -1587,6 +1632,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func menuSync() { runSync(interactive: true) }
     @objc private func menuCheckUpdate() { checkUpdate(manual: true) }
+
+    @objc private func toggleAutoUpdate() {
+        AutoUpdateSetting.toggle()
+        if AutoUpdateSetting.isOn {
+            // 开启后立刻比一次，有新版就直接装
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                self?.checkUpdate(manual: false)
+            }
+        }
+    }
     @objc private func menuClearSync() { clearSync() }
     @objc private func menuQuit() { NSApp.terminate(nil) }
 
