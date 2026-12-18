@@ -5,7 +5,7 @@ import WebKit
 let siteURLString = "https://4kqhmdv8xdwku.doubao.link/app/app_17g16v66kct"
 let apiURLString = siteURLString + "/api/english/today"
 let launchAgentID = "com.youngmister.cet4menubar"
-let appVersion = "2.9.6"
+let appVersion = "2.9.7"
 
 // MARK: - 数据模型
 
@@ -1448,20 +1448,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
 
-        let speak = NSMenuItem(title: "播放发音", action: #selector(menuSpeak), keyEquivalent: "p")
-        speak.target = self
-        menu.addItem(speak)
-
-        let next = NSMenuItem(title: isSyncedToday ? "下一个单词" : "换一个单词", action: #selector(menuNext), keyEquivalent: "n")
-        next.target = self
-        menu.addItem(next)
-
-        let open = NSMenuItem(title: "在网站中打开", action: #selector(menuOpen), keyEquivalent: "o")
-        open.target = self
-        menu.addItem(open)
-
-        menu.addItem(.separator())
-
         let glassItem = NSMenuItem()
         menu.addItem(glassItem)
 
@@ -1532,8 +1518,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.menu = makeMenu()
         button.performClick(nil)
     }
-
-    @objc private func menuSpeak() { speakCurrent() }
 
     // MARK: 外观设置
 
@@ -1671,10 +1655,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         glassValueLabel?.stringValue = "\(pct)%"
     }
 
-    @objc private func menuNext() { showNext() }
-    @objc private func menuOpen() {
-        if let url = URL(string: siteURLString) { NSWorkspace.shared.open(url) }
-    }
     @objc private func menuSync() { runSync(interactive: true) }
     @objc private func menuCheckUpdate() { checkUpdate(manual: true) }
 
