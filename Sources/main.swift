@@ -5,7 +5,7 @@ import WebKit
 let siteURLString = "https://4kqhmdv8xdwku.doubao.link/app/app_17g16v66kct"
 let apiURLString = siteURLString + "/api/english/today"
 let launchAgentID = "com.youngmister.cet4menubar"
-let appVersion = "2.9.5"
+let appVersion = "2.9.6"
 
 // MARK: - 数据模型
 
@@ -731,9 +731,14 @@ final class UpdateInstaller: NSObject, URLSessionDownloadDelegate {
     private var loadingWindow: NSWindow?
     private var loadingLabel: NSTextField?
     private var bar: NSProgressIndicator?
+    private var cancelButton: NSButton?
     private var running = false
 
     var isRunning: Bool { running }
+
+    /// 调试用：进度窗上是否挂上了取消按钮
+    var hasCancelButton: Bool { cancelButton != nil }
+    func debugCancel() { cancelPressed() }
 
     func begin(_ rel: RemoteRelease) {
         if running { return }
@@ -756,7 +761,7 @@ final class UpdateInstaller: NSObject, URLSessionDownloadDelegate {
 
     private func showLoading(_ text: String) {
         if loadingWindow == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 104),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 138),
                              styleMask: [.borderless], backing: .buffered, defer: false)
             w.isOpaque = false
             w.backgroundColor = .clear
@@ -776,10 +781,10 @@ final class UpdateInstaller: NSObject, URLSessionDownloadDelegate {
             let label = NSTextField(labelWithString: text)
             label.font = .systemFont(ofSize: 13, weight: .medium)
             label.textColor = .labelColor
-            label.frame = NSRect(x: 22, y: 62, width: 276, height: 20)
+            label.frame = NSRect(x: 22, y: 96, width: 276, height: 20)
             label.autoresizingMask = [.width]
 
-            let b = NSProgressIndicator(frame: NSRect(x: 22, y: 34, width: 276, height: 8))
+            let b = NSProgressIndicator(frame: NSRect(x: 22, y: 68, width: 276, height: 8))
             b.style = .bar
             b.isIndeterminate = false
             b.minValue = 0
@@ -787,17 +792,35 @@ final class UpdateInstaller: NSObject, URLSessionDownloadDelegate {
             b.doubleValue = 0
             b.controlSize = .small
 
+            let cancel = NSButton(title: "取消", target: self, action: #selector(cancelPressed))
+            cancel.bezelStyle = .rounded
+            cancel.controlSize = .regular
+            cancel.font = .systemFont(ofSize: 12)
+            cancel.frame = NSRect(x: 226, y: 20, width: 72, height: 26)
+            cancel.autoresizingMask = [.minXMargin, .maxYMargin]
+
             effect.addSubview(label)
             effect.addSubview(b)
+            effect.addSubview(cancel)
             w.contentView = effect
             w.center()
             loadingWindow = w
             loadingLabel = label
             bar = b
+            cancelButton = cancel
         }
         loadingLabel?.stringValue = text
         loadingWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func cancelPressed() {
+        // 只在下载阶段可取消；解压/替换已经交给脚本，此时按钮已禁用
+        session?.invalidateAndCancel()
+        session = nil
+        release = nil
+        running = false
+        closeLoading()
     }
 
     private func closeLoading() {
@@ -805,6 +828,7 @@ final class UpdateInstaller: NSObject, URLSessionDownloadDelegate {
         loadingWindow = nil
         loadingLabel = nil
         bar = nil
+        cancelButton = nil
     }
 
     private func setProgress(_ v: Double) {
@@ -828,7 +852,7 @@ final class UpdateInstaller: NSObject, URLSessionDownloadDelegate {
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
-        guard totalBytesExpectedToWrite > 0 else { return }
+        guard running, totalBytesExpectedToWrite > 0 else { return }
         let p = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
         setProgress(p)
         if let rel = release {
@@ -838,6 +862,7 @@ final class UpdateInstaller: NSObject, URLSessionDownloadDelegate {
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {
+        guard running else { return }
         let dmgPath = NSTemporaryDirectory() + "cet4-update.dmg"
         try? FileManager.default.removeItem(atPath: dmgPath)
         do {
@@ -880,6 +905,8 @@ final class UpdateInstaller: NSObject, URLSessionDownloadDelegate {
         try? FileManager.default.createDirectory(atPath: stage, withIntermediateDirectories: true)
 
         loadingLabel?.stringValue = "正在解压安装包…"
+        // 包已下载完，从这一步开始不再允许取消
+        cancelButton?.isEnabled = false
         let st = runTool("/usr/bin/hdiutil", ["attach", "-nobrowse", "-quiet", "-mountpoint", mountPoint, dmgPath])
         guard st == 0 else {
             fail("无法挂载安装包（hdiutil \(st)）")
@@ -1036,6 +1063,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if CommandLine.arguments.contains("--menu-preview") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.menuPreviewNow() }
+        }
+
+        if CommandLine.arguments.contains("--cancel-probe") {
+            UpdateChecker.shared.check { result in
+                switch result {
+                case .success(let rel):
+                    UpdateInstaller.shared.begin(rel)
+                    print("download started, cancelButton=\(UpdateInstaller.shared.hasCancelButton)")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        UpdateInstaller.shared.debugCancel()
+                        print("after cancel: running=\(UpdateInstaller.shared.isRunning), button=\(UpdateInstaller.shared.hasCancelButton)")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { exit(0) }
+                    }
+                case .failure(let e):
+                    print("check failed: \(e.localizedDescription)")
+                    exit(1)
+                }
+            }
         }
 
         if CommandLine.arguments.contains("--dump-menu") {
